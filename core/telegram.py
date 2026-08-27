@@ -25,6 +25,18 @@ def send_message(token, chat_id, text, reply_markup=None):
     r = requests.post(f"{_base(token)}/sendMessage", json=payload)
     return r.json().get("result", {}).get("message_id")
 
+def send_document(token, chat_id, path, caption=None):
+    with open(path, "rb") as f:
+        data = {"chat_id": chat_id}
+        if caption:
+            data["caption"] = caption
+        r = requests.post(f"{_base(token)}/sendDocument", data=data,
+                          files={"document": (os.path.basename(path), f)}, timeout=120)
+    body = r.json()
+    if not body.get("ok"):
+        raise RuntimeError(f"sendDocument failed: {body.get('description', body)}")
+    return body["result"]["message_id"]
+
 def answer_callback_query(token, callback_query_id, text=""):
     requests.post(f"{_base(token)}/answerCallbackQuery",
                   json={"callback_query_id": callback_query_id, "text": text})
