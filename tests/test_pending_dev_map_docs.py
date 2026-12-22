@@ -1,45 +1,48 @@
-"""Nagelt fest, dass die dev-Skill-Handoff-Docs das pending_dev-MAP-Format schreiben
-(Bug: pending_dev nicht multi-session-fähig, 2026-07-13). Reine String-Assertions auf
-den Dateiinhalt — konsistent mit test_skill_files_updated.py."""
+"""Nagelt fest, dass die Skill-Docs Handoffs nur noch über scripts/pending_dev.py
+queuen (eigene Datei pending_dev.json, 2026-12-22) — kein JSON-Edit in settings.json.
+Reine String-Assertions auf den Dateiinhalt."""
 from pathlib import Path
 
+import pytest
+
 CLAUDE = Path.home() / ".claude"
-PHASES = CLAUDE / "skills/dev/phases"
+DEV = CLAUDE / "skills/dev/phases"
+GAME = CLAUDE / "skills/game/phases"
+SET_CALL = 'pending_dev.py" set --slug <SLUG> --key <'
+WRITERS = [DEV / "_continuation.md", DEV / "plan.md", DEV / "implement.md", DEV / "finish.md",
+           GAME / "_continuation.md", GAME / "_state.md", GAME / "plan.md", GAME / "finish.md"]
 
 
 def _read(p: Path) -> str:
     return p.read_text(encoding="utf-8")
 
 
-def test_continuation_uses_slug_keyed_map():
-    txt = _read(PHASES / "_continuation.md")
-    # Map-Format: pending_dev enthält einen <slug>-Key, unter dem command liegt.
-    assert '"pending_dev": {' in txt
-    assert '"<SLUG>": {' in txt
-    # Anweisung, nur den eigenen Slug-Key zu setzen.
-    assert "nur den eigenen Slug-Key" in txt or "nur den eigenen slug-key" in txt.lower()
+@pytest.mark.parametrize("doc", WRITERS, ids=lambda p: f"{p.parent.parent.name}/{p.name}")
+def test_writer_docs_queue_via_script(doc):
+    txt = _read(doc)
+    assert SET_CALL in txt
+    assert '"pending_dev": {' not in txt
+    for line in txt.splitlines():
+        assert not ("settings.json" in line and "pending_dev" in line), line
 
 
-def test_plan_autopilot_payload_is_map():
-    txt = _read(PHASES / "plan.md")
-    assert '"<SLUG>": {' in txt
-    assert '"command": "/dev implement"' in txt
+@pytest.mark.parametrize("doc,command", [
+    (DEV / "plan.md", '--command "/dev implement"'),
+    (DEV / "implement.md", '--command "/dev finish"'),
+    (DEV / "finish.md", '--command "/dev active <SLUG>"'),
+    (GAME / "plan.md", '--command "/game implement"'),
+])
+def test_phase_queues_its_next_command(doc, command):
+    assert command in _read(doc)
 
 
-def test_implement_payload_is_map():
-    txt = _read(PHASES / "implement.md")
-    assert '"<SLUG>": {' in txt
-    assert '"command": "/dev finish"' in txt
+def test_finish_resolves_guarantee_via_remove():
+    txt = _read(DEV / "finish.md")
+    assert 'pending_dev.py" remove --slug <SLUG> --key <feature-kebab>' in txt
 
 
-def test_finish_payload_is_map():
-    txt = _read(PHASES / "finish.md")
-    assert '"<SLUG>": {' in txt
-    assert '"command": "/dev active <SLUG>"' in txt
-
-
-def test_claude_md_describes_hook_side_consume():
+def test_claude_md_describes_file_and_list_mode_remove():
     txt = _read(CLAUDE / "CLAUDE.md")
-    # Delete-Schritt: Hook konsumiert im Normalfall selbst, Session nur im LIST-/Legacy-Fall.
-    assert "Hook" in txt and "pending_dev" in txt
-    assert "LIST" in txt or "list-mode" in txt.lower() or "Mehrfach" in txt
+    assert "pending_dev.json" in txt
+    assert 'pending_dev.py" remove --slug' in txt
+    assert "pending_dev_command" not in txt
