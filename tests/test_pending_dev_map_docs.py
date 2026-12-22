@@ -46,3 +46,26 @@ def test_claude_md_describes_file_and_list_mode_remove():
     assert "pending_dev.json" in txt
     assert 'pending_dev.py" remove --slug' in txt
     assert "pending_dev_command" not in txt
+
+
+# --- Autopilot ab discuss (2026-12-22) ---
+
+def test_continuation_has_autopilot_handoff():
+    txt = _read(DEV / "_continuation.md")
+    assert "## Autopilot-Handoff" in txt
+    assert "--auto" in txt
+
+
+def test_discuss_sets_autopilot_defaults():
+    assert "--set Mode=subagent --set Schedule=jetzt --set Teach=no" in _read(DEV / "discuss.md")
+
+
+def test_plan_sets_implementation_mode_in_autopilot():
+    txt = _read(DEV / "plan.md")
+    assert "## Autopilot-Erkennung" in txt
+    assert "implementation_mode" in txt
+
+
+def test_finish_guarantee_never_auto():
+    for line in _read(DEV / "implement.md").splitlines():
+        assert not ('"/dev finish"' in line and "--auto" in line), line
