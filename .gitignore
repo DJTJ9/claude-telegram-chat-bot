@@ -8,3 +8,5 @@ question_response_*.json
 *.lock
 # Added by code-review-graph
 .code-review-graph/
+pending_dev.json
+dev-pending-hook.log
