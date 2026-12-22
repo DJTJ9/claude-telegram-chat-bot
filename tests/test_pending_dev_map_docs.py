@@ -66,6 +66,38 @@ def test_plan_sets_implementation_mode_in_autopilot():
     assert "implementation_mode" in txt
 
 
+def _logical_lines(txt: str):
+    """Fügt Shell-Fortsetzungszeilen (`\\` am Zeilenende) zu einer logischen Zeile zusammen."""
+    buf = ""
+    for line in txt.splitlines():
+        if line.rstrip().endswith("\\"):
+            buf += line.rstrip()[:-1] + " "
+            continue
+        yield buf + line
+        buf = ""
+    if buf:
+        yield buf
+
+
+def test_logical_lines_joins_continuations():
+    txt = 'set --command "/dev finish" \\\n  --auto\nother'
+    assert list(_logical_lines(txt)) == ['set --command "/dev finish"    --auto', "other"]
+
+
 def test_finish_guarantee_never_auto():
-    for line in _read(DEV / "implement.md").splitlines():
+    for line in _logical_lines(_read(DEV / "implement.md")):
         assert not ('"/dev finish"' in line and "--auto" in line), line
+
+
+def test_discuss_refine_skips_autopilot():
+    txt = _read(DEV / "discuss.md")
+    setup = txt[txt.index("## Autopilot-Setup"):txt.index("## Commit + NocoDB Sync")]
+    assert "refine=true" in setup and "überspringen" in setup
+    assert "refine=true" in _read(DEV / "_continuation.md")
+
+
+def test_plan_only_clears_autopilot_fields():
+    txt = _read(DEV / "plan.md")
+    nxt = txt[txt.index("## Nächster Schritt"):]
+    assert "nur bis plan" in nxt
+    assert "--set Mode= --set Schedule= --set Teach=" in nxt
