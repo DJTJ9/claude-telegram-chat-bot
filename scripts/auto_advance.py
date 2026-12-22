@@ -93,27 +93,40 @@ def _acquire(lock: Path) -> bool:
     return False
 
 
+def _demote(sid):
+    sys.path.insert(0, str(PROJECT_DIR / "scripts"))
+    import pending_dev
+    return pending_dev.demote_auto(sid)
+
+
 def run(pane, sid, *, capture=_capture, send=_send, notify=_notify,
-        sleep=time.sleep, clock=time.monotonic, lock_dir: Path = WORK_DIR):
+        sleep=time.sleep, clock=time.monotonic, lock_dir: Path = WORK_DIR,
+        demote=_demote):
     lock = Path(lock_dir) / f"auto_advance_{pane.lstrip('%')}.lock"
     if not _acquire(lock):
         return "locked"
     try:
         hang = f"⚠️ Auto-Weiter hängt (Pane {pane}) — bitte /clear + k manuell"
         r = wait_for(pane, "empty", 30, 2, capture, sleep, clock)
+        # Abbruch/Timeout: Auto-Eintrag entschaerfen, sonst feuert jeder spaetere
+        # Stop in der vom User uebernommenen Session erneut.
         if r == "typed":
+            demote(sid)
             return "aborted"
         if r == "timeout":
             notify(hang)
+            demote(sid)
             return "timeout"
         send(pane, "/clear")
         sleep(1)
         r = wait_for(pane, "empty", 60, 2, capture, sleep, clock)
         if r == "typed":
             notify(f"⚠️ Auto-Weiter abgebrochen nach /clear (Pane {pane}) — Eingabe erkannt, bitte k manuell")
+            demote(sid)
             return "aborted"
         if r == "timeout":
             notify(hang)
+            demote(sid)
             return "timeout"
         send(pane, "k")
         return "done"

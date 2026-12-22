@@ -26,6 +26,7 @@ class Env:
         self.frames = list(frames or [])
         self.i = 0
         self.capture_fn = capture_fn
+        self.demoted = []
 
     def clock(self):
         return self.t
@@ -46,9 +47,14 @@ class Env:
     def notify(self, msg):
         self.notes.append(msg)
 
+    def demote(self, sid):
+        self.demoted.append(sid)
+        return 1
+
     def run(self, tmp_path, pane="%5"):
         return aa.run(pane, "sid", capture=self.capture, send=self.send, notify=self.notify,
-                      sleep=self.sleep, clock=self.clock, lock_dir=tmp_path)
+                      sleep=self.sleep, clock=self.clock, lock_dir=tmp_path,
+                      demote=self.demote)
 
 
 def test_classify_busy():
@@ -133,3 +139,34 @@ def test_lock_removed_after_run(tmp_path):
     e = Env([EMPTY])
     e.run(tmp_path)
     assert not (tmp_path / "auto_advance_5.lock").exists()
+
+
+def test_aborted_demotes_auto_entry(tmp_path):
+    e = Env([TYPED])
+    assert e.run(tmp_path) == "aborted"
+    assert e.demoted == ["sid"]
+
+
+def test_aborted_after_clear_demotes(tmp_path):
+    e = Env(capture_fn=lambda env: TYPED if env.sent else EMPTY)
+    assert e.run(tmp_path) == "aborted"
+    assert e.demoted == ["sid"]
+
+
+def test_timeout_demotes_auto_entry(tmp_path):
+    e = Env([BUSY])
+    assert e.run(tmp_path) == "timeout"
+    assert e.demoted == ["sid"]
+
+
+def test_done_does_not_demote(tmp_path):
+    e = Env([EMPTY])
+    assert e.run(tmp_path) == "done"
+    assert e.demoted == []
+
+
+def test_locked_does_not_demote(tmp_path):
+    (tmp_path / "auto_advance_5.lock").write_text("x")
+    e = Env([EMPTY])
+    assert e.run(tmp_path) == "locked"
+    assert e.demoted == []

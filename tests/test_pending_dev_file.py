@@ -9,8 +9,10 @@ SCRIPT = Path(__file__).parent.parent / "scripts" / "pending_dev.py"
 
 
 def _run(work, *args, stdin="", hub=None, **env):
-    e = {**os.environ, "WORK_DIR": str(work), **env}
+    e = {**os.environ, "WORK_DIR": str(work)}
     e.pop("HUB_DIR", None)
+    e.pop("TMUX_PANE", None)
+    e.update(env)
     if hub:
         e["HUB_DIR"] = str(hub)
     return subprocess.run([sys.executable, str(SCRIPT), *args], input=stdin,
@@ -200,9 +202,10 @@ def test_set_without_auto_has_no_auto_keys(tmp_path):
     assert "auto" not in e and "auto_session" not in e
 
 
-def _set_auto(work, slug, key, sid, command="/dev plan"):
+def _set_auto(work, slug, key, sid, command="/dev plan", pane=None):
+    env = {"TMUX_PANE": pane} if pane else {}
     r = _run(work, "set", "--slug", slug, "--key", key, "--command", command,
-             "--auto", CLAUDE_CODE_SESSION_ID=sid)
+             "--auto", CLAUDE_CODE_SESSION_ID=sid, **env)
     assert r.returncode == 0, r.stderr
 
 
@@ -241,3 +244,58 @@ def test_hook_two_auto_entries_lists(tmp_path):
     _set_auto(tmp_path, "demo", "b", "s2")
     r = _hook(tmp_path, {"session_id": "s5", "cwd": str(tmp_path / "demo-proj")}, hub=hub)
     assert "Multiple dev handoffs" in r.stdout
+
+
+def test_set_auto_stores_pane_from_env(tmp_path):
+    _set_auto(tmp_path, "demo", "feat", "s1", pane="%7")
+    assert _store(tmp_path)["demo"]["feat"]["auto_pane"] == "%7"
+    _set_auto(tmp_path, "demo", "nopane", "s1")
+    assert _store(tmp_path)["demo"]["nopane"]["auto_pane"] == ""
+
+
+def test_hook_own_pane_auto_wins_over_cwd_match(tmp_path):
+    hub = _hub(tmp_path)
+    _set(tmp_path, "demo", "manual", "/dev implement")
+    _set_auto(tmp_path, "other", "autokey", "s1", pane="%7")
+    r = _hook(tmp_path, {"session_id": "s5", "cwd": str(tmp_path / "demo-proj")},
+              hub=hub, TMUX_PANE="%7")
+    assert "Multiple dev handoffs" not in r.stdout
+    assert "slug=other" in r.stdout and "feature_key=autokey" in r.stdout
+    assert "auto_pane" not in r.stdout and "auto_session" not in r.stdout
+    assert _store(tmp_path) == {"demo": {"manual": _store(tmp_path)["demo"]["manual"]}}
+
+
+def test_hook_other_pane_auto_not_consumed_nor_listed(tmp_path):
+    hub = _hub(tmp_path)
+    _set(tmp_path, "demo", "manual", "/dev implement")
+    _set_auto(tmp_path, "demo", "autokey", "s1", pane="%7")
+    r = _hook(tmp_path, {"session_id": "s5", "cwd": "/nowhere"}, hub=hub, TMUX_PANE="%9")
+    assert "Multiple dev handoffs" not in r.stdout
+    assert "autokey" not in r.stdout
+    assert "feature_key=manual" in r.stdout
+    assert set(_store(tmp_path)["demo"]) == {"autokey"}
+
+
+def test_hook_other_pane_auto_alone_is_silent(tmp_path):
+    _set_auto(tmp_path, "demo", "autokey", "s1", pane="%7")
+    r = _hook(tmp_path, {"session_id": "s5", "cwd": "/nowhere"})
+    assert r.stdout == ""
+    assert set(_store(tmp_path)["demo"]) == {"autokey"}
+
+
+def test_demote_auto_strips_auto_fields_of_session(tmp_path, monkeypatch):
+    import importlib
+    monkeypatch.setenv("WORK_DIR", str(tmp_path))
+    sys.path.insert(0, str(SCRIPT.parent))
+    import pending_dev
+    pd = importlib.reload(pending_dev)
+    _set_auto(tmp_path, "demo", "a", "s1", pane="%7")
+    _set_auto(tmp_path, "demo", "b", "s2", pane="%8")
+    _set(tmp_path, "other", "c")
+    assert pd.demote_auto("s1") == 1
+    data = _store(tmp_path)
+    assert data["demo"]["a"] == {"command": "/dev plan", "feature": None, "phase": None,
+                                 "spec": None, "plan": None, "teach_decision": None}
+    assert data["demo"]["b"]["auto"] is True and data["demo"]["b"]["auto_pane"] == "%8"
+    assert pd.find_auto("s1") is None
+    assert pd.demote_auto("s1") == 0

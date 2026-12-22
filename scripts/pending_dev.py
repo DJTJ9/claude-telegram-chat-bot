@@ -70,6 +70,23 @@ def find_auto(sid):
     return None
 
 
+def demote_auto(sid):
+    """Macht Auto-Eintraege dieser Session zu normalen Handoffs; liefert die Anzahl.
+
+    Nach Abbruch/Timeout des Typers darf die naechste Stop-Runde nicht erneut
+    feuern — ein manuelles /clear soll den Eintrag aber weiter aufnehmen."""
+    box = {"n": 0}
+
+    def _mut(data):
+        for _, _, e in _entries(data):
+            if e.get("auto") is True and e.get("auto_session") == sid:
+                for f in ("auto", "auto_session", "auto_pane"):
+                    e.pop(f, None)
+                box["n"] += 1
+    atomic_update(STORE, _mut)
+    return box["n"]
+
+
 def remove_entry(slug, key):
     """Entfernt genau (slug, key) unter Lock; liefert den Eintrag oder None."""
     box = {}
@@ -172,11 +189,22 @@ def hook():
     if not found:
         return
     sid = stdin.get("session_id") or ""
+    pane = os.environ.get("TMUX_PANE", "")
+    # Auto-Eintraege gehoeren ihrem Pane: fremde bleiben unangetastet, der eigene
+    # gewinnt vor jedem cwd-Match.
+    found = [x for x in found if not (x[2].get("auto") is True and x[2].get("auto_pane")
+                                      and x[2].get("auto_pane") != pane)]
+    own = [x for x in found if pane and x[2].get("auto") is True
+           and x[2].get("auto_pane") == pane]
+    if not found:
+        return
     matched = match_slug(stdin.get("cwd") or os.getcwd(), {s for s, _, _ in found})
     pool = [x for x in found if x[0] == matched] if matched else found
     autos = [x for x in pool if x[2].get("auto") is True]
     if len(pool) > 1 and len(autos) == 1:
         pool = autos
+    if own:
+        pool = own[:1]
     if len(pool) != 1:
         print("DEV_PENDING_COMMAND ACTIVE")
         print()
@@ -231,6 +259,7 @@ def main():
         if a.auto:
             entry["auto"] = True
             entry["auto_session"] = os.environ.get("CLAUDE_CODE_SESSION_ID", "")
+            entry["auto_pane"] = os.environ.get("TMUX_PANE", "")
         set_entry(a.slug, a.key, entry)
         print(json.dumps(entry, ensure_ascii=False))
     elif a.cmd == "get":
