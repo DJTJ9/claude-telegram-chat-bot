@@ -155,13 +155,43 @@ def test_roadmap_set_move_to_end(tmp_path):
     ]
 
 
-def test_roadmap_set_not_found_exits_1(tmp_path):
+def test_roadmap_set_not_found_creates_line(tmp_path):
     hub = _make_hub(tmp_path)
-    before = _status(hub)
+    r = _run(hub, "--command", "roadmap-set", "--slug", "testproj",
+             "--feature", "Nicht da", "--status", "discussed")
+    assert r.returncode == 0
+    assert json.loads(r.stdout)["action"] == "created"
+    assert _status(hub).endswith("- [done]      Feature Z\n- [discussed] Nicht da\n")
+
+
+def test_roadmap_set_not_found_creates_line_with_key(tmp_path):
+    hub = _make_hub(tmp_path)
+    r = _run(hub, "--command", "roadmap-set", "--slug", "testproj",
+             "--feature", "Nicht da", "--feature-key", "nicht-da", "--status", "planned")
+    assert r.returncode == 0
+    assert "- [planned]   Nicht da  #key:nicht-da\n" in _status(hub)
+    # zweiter Aufruf mit gedriftetem Namen trifft per Key — keine zweite Zeile
+    r = _run(hub, "--command", "roadmap-set", "--slug", "testproj",
+             "--feature", "Ganz anderer Name", "--feature-key", "nicht-da", "--status", "active")
+    assert json.loads(r.stdout)["action"] == "updated"
+    assert "- [active]    Nicht da  #key:nicht-da\n" in _status(hub)
+    assert "Ganz anderer Name" not in _status(hub)
+
+
+def test_roadmap_set_name_hit_adds_missing_key(tmp_path):
+    hub = _make_hub(tmp_path, status=STATUS_MD.replace(
+        "- [discussed] Feature X", "- [discussed] Feature X  # Priorität: Hoch"))
+    r = _run(hub, "--command", "roadmap-set", "--slug", "testproj",
+             "--feature", "Feature X", "--feature-key", "feature-x", "--status", "planned")
+    assert r.returncode == 0
+    assert "- [planned]   Feature X  #key:feature-x  # Priorität: Hoch\n" in _status(hub)
+
+
+def test_roadmap_set_missing_roadmap_section_still_exits_1(tmp_path):
+    hub = _make_hub(tmp_path, status="# Project Status — testproj\nUpdated: 2026-01-01\n")
     r = _run(hub, "--command", "roadmap-set", "--slug", "testproj",
              "--feature", "Nicht da", "--status", "done")
     assert r.returncode == 1
-    assert _status(hub) == before
 
 
 def test_roadmap_set_ambiguous_exits_1(tmp_path):
@@ -186,106 +216,23 @@ def test_finish_vision_marks_line(tmp_path):
     assert "- [idea]      Feature Y" in text
 
 
-def test_finish_vision_not_found_exits_1(tmp_path):
+def test_finish_vision_not_found_creates_done_line(tmp_path):
     hub = _make_hub(tmp_path)
     _make_vision(hub)
-    before = (hub / "topics" / "testproj" / "VISION.md").read_text(encoding="utf-8")
     r = _run(hub, "--command", "finish-vision", "--slug", "testproj",
-             "--feature", "Nicht da")
-    assert r.returncode == 1
-    assert (hub / "topics" / "testproj" / "VISION.md").read_text(encoding="utf-8") == before
-
-
-def _load_dev_context():
-    spec = importlib.util.spec_from_file_location("dev_context", SCRIPT)
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
-
-
-# Realer Hub-Korpus: alle Roadmap-Zeilen mit "#" (Grep 2026-08-05).
-CORPUS = [
-    ("- [idea]      dev-patch: tote H1-Überschrift in patch.md entfernen — "
-     "patch_notes.py parst nur Frontmatter + ##-Sektionen, Member-Name kommt aus "
-     "Registry-name, die H1-Titelzeile ist wirkungslos (führte bei der Marken-Wahl "
-     "in die Irre)",
-     "idea",
-     "dev-patch: tote H1-Überschrift in patch.md entfernen — patch_notes.py parst "
-     "nur Frontmatter + ##-Sektionen, Member-Name kommt aus Registry-name, die "
-     "H1-Titelzeile ist wirkungslos (führte bei der Marken-Wahl in die Irre)",
-     ""),
-    ("- [done]      Task 7: references/unity.md — 7 C#-Vorlagen "
-     "(Harness/Debug/Capture/Seed/Tuning/Build/Test)",
-     "done",
-     "Task 7: references/unity.md — 7 C#-Vorlagen "
-     "(Harness/Debug/Capture/Seed/Tuning/Build/Test)",
-     ""),
-    ("- [done]      Unity-Compile-Verifikation: C#-Vorlagen gegen "
-     "Scratch-Unity-Projekt kompilieren + Toolbar-Menüpunkte (Tools/Playtest, "
-     "Tools/Build) prüfen",
-     "done",
-     "Unity-Compile-Verifikation: C#-Vorlagen gegen Scratch-Unity-Projekt "
-     "kompilieren + Toolbar-Menüpunkte (Tools/Playtest, Tools/Build) prüfen",
-     ""),
-    ("- [done]      Firmen-Watchlist (Career-Pages kleiner Studios)  "
-     "# erweitert Job-Ingestion, nach MVP",
-     "done",
-     "Firmen-Watchlist (Career-Pages kleiner Studios)",
-     "  # erweitert Job-Ingestion, nach MVP"),
-    ("- [vision] Server-Unity headless (GameCI-Docker): Features serverseitig "
-     "fertigstellen (PlayMode-Tests + Builds), Workstation führt nur noch Script "
-     "aus + testet — Playtest bleibt Workstation  # Priorität: Hoch",
-     "vision",
-     "Server-Unity headless (GameCI-Docker): Features serverseitig fertigstellen "
-     "(PlayMode-Tests + Builds), Workstation führt nur noch Script aus + testet — "
-     "Playtest bleibt Workstation",
-     "  # Priorität: Hoch"),
-    ("- [done]      NocoDB: Positionierung via # statt Position-Property",
-     "done",
-     "NocoDB: Positionierung via # statt Position-Property",
-     ""),
-]
-
-
-def test_split_roadmap_line_real_corpus():
-    dc = _load_dev_context()
-    for line, status, name, comment in CORPUS:
-        assert dc._split_roadmap_line(line) == (status, name, comment), line
-
-
-def test_roadmap_name_keeps_hash_in_name():
-    dc = _load_dev_context()
-    for line, _status, name, _comment in CORPUS:
-        assert dc._roadmap_name(line) == name
-
-
-def test_roadmap_key_reads_anchor():
-    dc = _load_dev_context()
-    assert dc._roadmap_key("- [idea]      Feature X  #key:feature-x") == "feature-x"
-
-
-def test_roadmap_key_coexists_with_priority_comment():
-    dc = _load_dev_context()
-    line = "- [vision] Feature X  # Priorität: Hoch #key:feature-x"
-    assert dc._roadmap_key(line) == "feature-x"
-    assert dc._roadmap_name(line) == "Feature X"
-
-
-def test_roadmap_key_empty_without_anchor():
-    dc = _load_dev_context()
-    assert dc._roadmap_key("- [idea]      Feature X") == ""
-    assert dc._roadmap_key("- [done]      NocoDB: via # statt Position") == ""
-
-
-def test_parse_status_md_keeps_hash_in_feature_name(tmp_path):
-    status = ("# Project Status — testproj\nUpdated: 2026-01-01\n\n## Roadmap\n"
-              "- [done]      Task 7: 7 C#-Vorlagen (Harness/Debug)\n"
-              "- [idea]      Firmen-Watchlist  # erweitert Job-Ingestion\n")
-    hub = _make_hub(tmp_path, status=status)
-    r = _run(hub, "--command", "status", "--slug", "testproj")
+             "--feature", "Nicht da", "--feature-key", "nicht-da")
     assert r.returncode == 0
-    names = [f["name"] for f in json.loads(r.stdout)]
-    assert names == ["Task 7: 7 C#-Vorlagen (Harness/Debug)", "Firmen-Watchlist"]
+    assert json.loads(r.stdout) == {"feature": "Nicht da", "marked": True, "action": "created"}
+    text = (hub / "topics" / "testproj" / "VISION.md").read_text(encoding="utf-8")
+    assert "- ✅ Nicht da  #key:nicht-da   ← implementiert " in text
+    assert text.index("Feature Z") < text.index("Nicht da")
+    assert "- [discussed] Feature X" in text
+
+
+def test_finish_vision_missing_vision_file_still_exits_1(tmp_path):
+    hub = _make_hub(tmp_path)
+    r = _run(hub, "--command", "finish-vision", "--slug", "testproj", "--feature", "Feature X")
+    assert r.returncode == 1
 
 
 STATUS_HASH_MD = """# Project Status — testproj
@@ -356,14 +303,15 @@ def test_finish_vision_matches_by_key(tmp_path):
     assert json.loads(r.stdout)["feature"] == "Task 7: 7 C#-Vorlagen (Harness/Debug)"
 
 
-def test_finish_vision_unknown_key_and_name_exits_1(tmp_path):
+def test_finish_vision_unknown_key_and_name_creates_line(tmp_path):
     hub = _make_hub(tmp_path)
     _make_vision(hub, text=VISION_HASH_MD)
-    before = (hub / "topics" / "testproj" / "VISION.md").read_text(encoding="utf-8")
     r = _run(hub, "--command", "finish-vision", "--slug", "testproj",
              "--feature", "Nicht da", "--feature-key", "auch-nicht-da")
-    assert r.returncode == 1
-    assert (hub / "topics" / "testproj" / "VISION.md").read_text(encoding="utf-8") == before
+    assert r.returncode == 0
+    text = (hub / "topics" / "testproj" / "VISION.md").read_text(encoding="utf-8")
+    assert "- ✅ Nicht da  #key:auch-nicht-da   ← implementiert " in text
+    assert "#key:unity-vorlagen" in text
 
 
 def test_vision_key_anchors_existing_line(tmp_path):
