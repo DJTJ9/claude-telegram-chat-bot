@@ -9,7 +9,10 @@ def run_claude(prompt, system_prompt=None, cwd=None, automated=False, allowed_to
     if system_prompt:
         cmd += ["--system-prompt", system_prompt]
     cmd += ["-p", prompt]
-    env = {**os.environ, "CLAUDE_AUTOMATED": "1"} if automated else None
+    # DEV_PENDING_SKIP: headless-Läufe dürfen keinen pending_dev-Handoff konsumieren.
+    env = {**os.environ, "DEV_PENDING_SKIP": "1"}
+    if automated:
+        env["CLAUDE_AUTOMATED"] = "1"
     try:
         result = subprocess.run(
             cmd, capture_output=True, text=True, encoding="utf-8",
@@ -49,7 +52,7 @@ def run_claude_parse(prompt, system_prompt, work_dir=None):
             "--strict-mcp-config", "--mcp-config", str(cfg),
             "--system-prompt", system_prompt, "-p", prompt,
         ]
-        env = {**os.environ, "CLAUDE_AUTOMATED": "1"}
+        env = {**os.environ, "CLAUDE_AUTOMATED": "1", "DEV_PENDING_SKIP": "1"}
         result = subprocess.run(
             cmd, capture_output=True, text=True, encoding="utf-8",
             timeout=30, cwd=_dir, env=env,

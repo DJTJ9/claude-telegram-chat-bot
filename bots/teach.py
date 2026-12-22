@@ -242,7 +242,7 @@ def _run_teach(topic):
     mcp_cfg.write_text('{"mcpServers": {}}', encoding="utf-8")
     cmd = ["claude", "--strict-mcp-config", "--mcp-config", str(mcp_cfg),
            "--allowedTools", "Bash,Read,Write,Edit,Glob,Grep,WebSearch,WebFetch,Skill", "-p", prompt]
-    env = {**os.environ, "CLAUDE_AUTOMATED": "1"}
+    env = {**os.environ, "CLAUDE_AUTOMATED": "1", "DEV_PENDING_SKIP": "1"}
 
     kb = [[{"text": "🛑 Abbrechen", "callback_data": "teach_abort"}]]
     send_message(TOKEN, CHAT_ID,
