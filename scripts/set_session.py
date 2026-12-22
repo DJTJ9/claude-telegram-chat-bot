@@ -4,6 +4,7 @@ from pathlib import Path
 PROJECT_DIR = Path(__file__).parent.parent
 WORK_DIR = Path(os.environ.get("WORK_DIR", str(PROJECT_DIR)))
 SESSIONS_DIR = WORK_DIR / "dev_sessions"
+WORKTREE_FIELDS = ("worktree_path", "branch", "worktree_base_dir")
 
 sys.path.insert(0, str(PROJECT_DIR))
 from core.atomic_json import atomic_write
@@ -29,8 +30,19 @@ if __name__ == "__main__":
 
     if args[0] == "clear":
         # K4: nur die EIGENE Session-Bindung löschen — settings.json (und damit
-        # das Routing fremder Sessions) bleibt unberührt.
-        session_path.unlink(missing_ok=True)
+        # das Routing fremder Sessions) bleibt unberührt. Worktree-Felder bleiben
+        # stehen: finish.md braucht sie nach dem clear am Ende von implement.md.
+        keep = {}
+        if session_path.exists():
+            try:
+                old = json.loads(session_path.read_text(encoding="utf-8"))
+                keep = {k: old[k] for k in WORKTREE_FIELDS if old.get(k)}
+            except Exception:
+                keep = {}
+        if keep:
+            atomic_write(session_path, keep)
+        else:
+            session_path.unlink(missing_ok=True)
     elif args[0] == "dev":
         if len(args) < 2:
             print("Usage: set_session.py dev <slug> [<feature-kebab>]", file=sys.stderr)
@@ -51,9 +63,8 @@ if __name__ == "__main__":
             data.setdefault("active_dev_feature", None)
         data.setdefault("implementation_mode", False)
         data.setdefault("implementation_mode_until", None)
-        data.setdefault("worktree_path", None)
-        data.setdefault("branch", None)
-        data.setdefault("worktree_base_dir", None)
+        for k in WORKTREE_FIELDS:
+            data.setdefault(k, None)
         atomic_write(session_path, data)
     else:
         print(f"Unknown command: {args[0]}", file=sys.stderr)

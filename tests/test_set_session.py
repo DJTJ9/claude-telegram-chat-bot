@@ -131,3 +131,33 @@ def test_missing_session_id_exits_nonzero(tmp_path):
     result = subprocess.run([sys.executable, str(SCRIPT), "dev", "my-proj"],
                             capture_output=True, text=True, timeout=5, env=env)
     assert result.returncode != 0
+
+
+def test_clear_keeps_worktree_fields_and_drops_binding(tmp_path):
+    sessions_dir = tmp_path / "dev_sessions"
+    sessions_dir.mkdir()
+    session_file = sessions_dir / "sid-wt.json"
+    session_file.write_text(json.dumps({
+        "active_dev_slug": "my-proj", "active_dev_feature": "feat",
+        "implementation_mode": True, "implementation_mode_until": "2099-01-01T00:00:00",
+        "worktree_path": "/repo/.claude/worktrees/my-proj-feat",
+        "branch": "dev/my-proj-feat", "worktree_base_dir": "/repo",
+    }), encoding="utf-8")
+    env = {"WORK_DIR": str(tmp_path), "CLAUDE_CODE_SESSION_ID": "sid-wt"}
+    assert _run(["clear"], env_override=env).returncode == 0
+    assert json.loads(session_file.read_text(encoding="utf-8")) == {
+        "worktree_path": "/repo/.claude/worktrees/my-proj-feat",
+        "branch": "dev/my-proj-feat", "worktree_base_dir": "/repo"}
+    # erneutes Binden übernimmt die Felder wieder
+    assert _run(["dev", "my-proj", "feat"], env_override=env).returncode == 0
+    data = json.loads(session_file.read_text(encoding="utf-8"))
+    assert data["active_dev_slug"] == "my-proj"
+    assert data["implementation_mode"] is False
+    assert data["branch"] == "dev/my-proj-feat"
+
+
+def test_clear_with_null_worktree_fields_deletes_file(tmp_path):
+    env = {"WORK_DIR": str(tmp_path), "CLAUDE_CODE_SESSION_ID": "sid-n"}
+    assert _run(["dev", "proj"], env_override=env).returncode == 0
+    assert _run(["clear"], env_override=env).returncode == 0
+    assert not (tmp_path / "dev_sessions" / "sid-n.json").exists()
