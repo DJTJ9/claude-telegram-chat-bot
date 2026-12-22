@@ -101,3 +101,32 @@ def test_plan_only_clears_autopilot_fields():
     nxt = txt[txt.index("## Nächster Schritt"):]
     assert "nur bis plan" in nxt
     assert "--set Mode= --set Schedule= --set Teach=" in nxt
+
+
+# --- game-Skill spiegelt Autopilot ab discuss (2026-12-22) ---
+
+def test_game_continuation_delegates_autopilot_handoff():
+    txt = _read(GAME / "_continuation.md")
+    assert "Autopilot-Handoff" in txt
+    assert '--command "/game [NEXT]"' in txt
+
+
+def test_game_discuss_sets_autopilot_defaults():
+    txt = _read(GAME / "discuss.md")
+    assert "--set Mode=subagent --set Schedule=jetzt --set Teach=no" in txt
+    setup = txt[txt.index("## Autopilot-Setup"):txt.index("## Commit + NocoDB Sync")]
+    assert "refine=true" in setup and "überspringen" in setup
+
+
+def test_game_plan_sets_implementation_mode_in_autopilot():
+    txt = _read(GAME / "plan.md")
+    assert "## Autopilot-Erkennung" in txt
+    assert "implementation_mode" in txt
+    nxt = txt[txt.index("## Nächster Schritt"):]
+    assert "nur bis plan" in nxt
+    assert "--set Mode= --set Schedule= --set Teach=" in nxt
+
+
+def test_game_playtest_notifies_on_autopilot_block():
+    assert "Autopilot gestoppt" in _read(GAME / "playtest.md")
+    assert "Autopilot gestoppt" in _read(GAME / "implement.md")
