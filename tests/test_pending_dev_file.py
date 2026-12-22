@@ -184,3 +184,60 @@ def test_hook_without_session_id_still_emits(tmp_path):
     r = _hook(tmp_path, {})
     assert "Command: /dev implement" in r.stdout
     assert not (tmp_path / "dev_sessions").exists()
+
+
+def test_set_auto_stores_session(tmp_path):
+    r = _run(tmp_path, "set", "--slug", "demo", "--key", "feat", "--command", "/dev plan",
+             "--auto", CLAUDE_CODE_SESSION_ID="s1")
+    assert r.returncode == 0, r.stderr
+    e = _store(tmp_path)["demo"]["feat"]
+    assert e["auto"] is True and e["auto_session"] == "s1"
+
+
+def test_set_without_auto_has_no_auto_keys(tmp_path):
+    _set(tmp_path, "demo", "feat", "/dev plan")
+    e = _store(tmp_path)["demo"]["feat"]
+    assert "auto" not in e and "auto_session" not in e
+
+
+def _set_auto(work, slug, key, sid, command="/dev plan"):
+    r = _run(work, "set", "--slug", slug, "--key", key, "--command", command,
+             "--auto", CLAUDE_CODE_SESSION_ID=sid)
+    assert r.returncode == 0, r.stderr
+
+
+def test_find_auto_own_session(tmp_path):
+    _set_auto(tmp_path, "demo", "feat", "s1")
+    out = json.loads(_run(tmp_path, "find-auto", "--session", "s1").stdout)
+    assert out["slug"] == "demo" and out["key"] == "feat"
+    assert out["entry"]["command"] == "/dev plan"
+
+
+def test_find_auto_other_session_none(tmp_path):
+    _set_auto(tmp_path, "demo", "feat", "s1")
+    assert _run(tmp_path, "find-auto", "--session", "s2").stdout.strip() == "null"
+
+
+def test_find_auto_ignores_non_auto(tmp_path):
+    _set(tmp_path, "demo", "feat", "/dev plan")
+    assert _run(tmp_path, "find-auto", "--session", "s1").stdout.strip() == "null"
+
+
+def test_hook_prefers_single_auto_entry(tmp_path):
+    hub = _hub(tmp_path)
+    _set(tmp_path, "demo", "manual", "/dev implement")
+    _set_auto(tmp_path, "demo", "autokey", "s1")
+    r = _hook(tmp_path, {"session_id": "s5", "cwd": str(tmp_path / "demo-proj")}, hub=hub)
+    assert "Multiple dev handoffs" not in r.stdout
+    assert "Command: /dev plan" in r.stdout
+    assert "feature_key=autokey" in r.stdout
+    assert "auto_session" not in r.stdout
+    assert set(_store(tmp_path)["demo"]) == {"manual"}
+
+
+def test_hook_two_auto_entries_lists(tmp_path):
+    hub = _hub(tmp_path)
+    _set_auto(tmp_path, "demo", "a", "s1")
+    _set_auto(tmp_path, "demo", "b", "s2")
+    r = _hook(tmp_path, {"session_id": "s5", "cwd": str(tmp_path / "demo-proj")}, hub=hub)
+    assert "Multiple dev handoffs" in r.stdout

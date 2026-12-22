@@ -8,8 +8,10 @@ ohne Read-Merge zurueck (core/settings.py save_settings) und loeschen damit
 frisch gequeuete Handoffs.
 
   pending_dev.py set --slug S --key K --command "/dev implement" [--feature ..]
-                     [--phase ..] [--spec ..] [--plan ..] [--teach-decision ..]
+                     [--phase ..] [--spec ..] [--plan ..] [--teach-decision ..] [--auto]
   pending_dev.py get --slug S --key K        -> Eintrag als JSON oder null
+  pending_dev.py find-auto --session SID     -> {slug,key,entry} des Auto-Eintrags
+                                                dieser Session oder null
   pending_dev.py remove --slug S --key K     -> entfernter Eintrag oder null
   pending_dev.py list                        -> ganze Map
   pending_dev.py migrate                     -> Alt-Eintraege aus settings.json holen
@@ -58,6 +60,14 @@ def set_entry(slug, key, entry):
     def _mut(data):
         data.setdefault(slug, {})[key] = entry
     atomic_update(STORE, _mut)
+
+
+def find_auto(sid):
+    """(slug, key, entry) des ersten Auto-Eintrags dieser Session, sonst None."""
+    for s, k, e in _entries(load()):
+        if e.get("auto") is True and e.get("auto_session") == sid:
+            return s, k, e
+    return None
 
 
 def remove_entry(slug, key):
@@ -164,6 +174,9 @@ def hook():
     sid = stdin.get("session_id") or ""
     matched = match_slug(stdin.get("cwd") or os.getcwd(), {s for s, _, _ in found})
     pool = [x for x in found if x[0] == matched] if matched else found
+    autos = [x for x in pool if x[2].get("auto") is True]
+    if len(pool) > 1 and len(autos) == 1:
+        pool = autos
     if len(pool) != 1:
         print("DEV_PENDING_COMMAND ACTIVE")
         print()
@@ -207,15 +220,25 @@ def main():
             sp.add_argument("--command", required=True)
             for f in FIELDS:
                 sp.add_argument("--" + f.replace("_", "-"), default=None)
+            sp.add_argument("--auto", action="store_true")
+    fa = sub.add_parser("find-auto")
+    fa.add_argument("--session", required=True)
     for name in ("list", "migrate", "hook"):
         sub.add_parser(name)
     a = p.parse_args()
     if a.cmd == "set":
         entry = {"command": a.command, **{f: getattr(a, f) or None for f in FIELDS}}
+        if a.auto:
+            entry["auto"] = True
+            entry["auto_session"] = os.environ.get("CLAUDE_CODE_SESSION_ID", "")
         set_entry(a.slug, a.key, entry)
         print(json.dumps(entry, ensure_ascii=False))
     elif a.cmd == "get":
         print(json.dumps((load().get(a.slug) or {}).get(a.key), ensure_ascii=False))
+    elif a.cmd == "find-auto":
+        hit = find_auto(a.session)
+        print(json.dumps({"slug": hit[0], "key": hit[1], "entry": hit[2]}
+                         if hit else None, ensure_ascii=False))
     elif a.cmd == "remove":
         print(json.dumps(remove_entry(a.slug, a.key), ensure_ascii=False))
     elif a.cmd == "list":
