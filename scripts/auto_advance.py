@@ -7,6 +7,7 @@ Tippt nie blind: wartet auf ein leeres, stabiles Eingabefeld, bricht ab wenn der
 User selbst tippt, und meldet per Telegram, wenn es haengt.
 """
 import os
+import re
 import subprocess
 import sys
 import time
@@ -19,18 +20,29 @@ POLL = 0.5
 LOCK_MAX_AGE = 120
 
 
+DIM_RE = re.compile(r"\x1b\[2m.*?(?=\x1b\[(?:0|22)?m|$)")
+ANSI_RE = re.compile(r"\x1b\[[0-9;:]*[A-Za-z]")
+
+
 def classify(pane_text: str) -> str:
-    if "esc to interrupt" in pane_text:
-        return "busy"
+    """Pane (mit -e: ANSI) -> busy | empty | typed | unknown.
+
+    Dim-Text (SGR 2) ist Placeholder und zaehlt als leer."""
     lines = pane_text.splitlines()
     seps = [i for i, l in enumerate(lines)
-            if l.strip() and set(l.strip()) == {"─"}]
+            if (c := ANSI_RE.sub("", l).strip()) and set(c) == {"─"}]
     if len(seps) < 2:
         return "unknown"
+    footer = "\n".join(ANSI_RE.sub("", l) for l in lines[seps[-1] + 1:])
+    if "esc to interrupt" in footer:
+        return "busy"
     prompt = lines[seps[-2] + 1:seps[-1]]
-    if len(prompt) != 1 or not prompt[0].startswith("❯"):
+    if len(prompt) != 1:
         return "unknown"
-    return "empty" if not prompt[0][1:].strip() else "typed"
+    line = ANSI_RE.sub("", DIM_RE.sub("", prompt[0]))
+    if not line.startswith("❯"):
+        return "unknown"
+    return "empty" if not line[1:].strip() else "typed"
 
 
 def wait_for(pane, want, timeout, settle, capture, sleep, clock):
@@ -52,7 +64,7 @@ def wait_for(pane, want, timeout, settle, capture, sleep, clock):
 
 
 def _capture(pane):
-    return subprocess.run(["tmux", "capture-pane", "-p", "-t", pane],
+    return subprocess.run(["tmux", "capture-pane", "-p", "-e", "-t", pane],
                           capture_output=True, text=True, timeout=10).stdout
 
 
@@ -98,6 +110,7 @@ def run(pane, sid, *, capture=_capture, send=_send, notify=_notify,
         sleep(1)
         r = wait_for(pane, "empty", 60, 2, capture, sleep, clock)
         if r == "typed":
+            notify(f"⚠️ Auto-Weiter abgebrochen nach /clear (Pane {pane}) — Eingabe erkannt, bitte k manuell")
             return "aborted"
         if r == "timeout":
             notify(hang)

@@ -63,6 +63,25 @@ def test_classify_typed():
     assert aa.classify(TYPED) == "typed"
 
 
+def test_classify_placeholder_is_empty():
+    assert aa.classify(fx("pane_idle_placeholder.txt")) == "empty"
+
+
+def test_classify_after_clear_is_empty():
+    assert aa.classify(fx("pane_after_clear.txt")) == "empty"
+
+
+def test_busy_only_counted_in_footer():
+    assert aa.classify("esc to interrupt\n" + EMPTY) == "empty"
+
+
+def test_typed_after_clear_notifies(tmp_path):
+    e = Env(capture_fn=lambda env: TYPED if env.sent else EMPTY)
+    assert e.run(tmp_path) == "aborted"
+    assert e.sent == [("%5", "/clear")]
+    assert len(e.notes) == 1 and "abgebrochen" in e.notes[0]
+
+
 def test_classify_unknown():
     assert aa.classify("") == "unknown"
 
