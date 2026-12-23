@@ -142,3 +142,76 @@ def test_game_finish_uses_teach_from_feature_get():
     txt = _read(GAME / "finish.md")
     teach = txt[txt.index("## Teach Integration"):]
     assert "`teach` aus dem Setup-`feature-get`" in teach
+
+# --- Mehrteilige Features: Parts nacheinander (2026-12-23) ---
+
+def _section(txt: str, start: str, end: str = "") -> str:
+    i = txt.index(start)
+    j = txt.index(end, i + len(start)) if end else len(txt)
+    return txt[i:j]
+
+
+TEIL_SKIPS_DEV = ["Live-Deploy", "VISION.md Update", "Roadmap Sync", "Feature-Archivierung",
+                  "Patch-Sammlung", "Teach Integration", "Auto-Advancement", "Pflicht-Notify"]
+TEIL_SKIPS_GAME = ["VISION.md Update", "Roadmap Sync", "Feature-Archivierung",
+                   "Teach Integration", "Auto-Advancement", "Pflicht-Notify"]
+
+
+@pytest.mark.parametrize("doc,cmd,skips", [
+    (DEV / "finish.md", "/dev plan", TEIL_SKIPS_DEV),
+    (GAME / "finish.md", "/game plan", TEIL_SKIPS_GAME),
+], ids=["dev", "game"])
+def test_finish_teil_abschluss_before_merge(doc, cmd, skips):
+    txt = _read(doc)
+    assert txt.index("## Teil-Abschluss") < txt.index("## Worktree Merge + Cleanup")
+    sec = _section(txt, "## Teil-Abschluss", "## Worktree Merge + Cleanup")
+    for name in skips:
+        assert name in sec, name
+    assert "--set Part=<next-part> --set Plan= --set Phase=plan" in sec
+    assert 'pending_dev.py" remove --slug <SLUG> --key <feature-kebab>' in sec
+    assert any(f'--command "{cmd}"' in line and "--auto" in line
+               for line in _logical_lines(sec))
+    assert "Standard-Block" in sec
+
+
+@pytest.mark.parametrize("doc", [DEV / "finish.md", GAME / "finish.md"], ids=["dev", "game"])
+def test_finish_merge_returns_to_teil_abschluss(doc):
+    merge = _section(_read(doc), "## Worktree Merge + Cleanup", "## ")
+    assert "Teil-Abschluss" in merge
+
+
+def test_continuation_autopilot_handoff_covers_teil_abschluss():
+    dev = _section(_read(DEV / "_continuation.md"), "## Autopilot-Handoff", "## Standard-Block")
+    assert "finish.md im Teil-Abschluss" in dev
+    assert "Gilt NUR, wenn discuss.md oder plan.md hierher verweist" not in dev
+    assert "finish → plan im Teil-Abschluss" in _read(GAME / "_continuation.md")
+
+
+@pytest.mark.parametrize("doc", [DEV / "plan.md", GAME / "plan.md"], ids=["dev", "game"])
+def test_plan_plans_only_current_part(doc):
+    txt = _read(doc)
+    sec = _section(txt, "## Parts (mehrteilige Features)", "## Scope Check")
+    assert "`## Parts`" in sec
+    assert '--set "Parts=<liste>" --set "Part=<erster>"' in sec
+    assert "Annahmen" in sec
+    assert "YYYY-MM-DD-<feature-kebab>-<part>.md" in _section(txt, "## Plan File")
+    assert ('hub_commit.py" topics/<SLUG>/plans/ topics/<SLUG>/specs/ topics/<SLUG>/features/'
+            in _section(txt, "## Commit + NocoDB Sync"))
+
+
+@pytest.mark.parametrize("doc", [DEV / "discuss.md", GAME / "discuss.md"], ids=["dev", "game"])
+def test_discuss_writes_parts(doc):
+    txt = _read(doc)
+    assert "`## Parts`" in _section(txt, "## Spec Writing", "## Knowledge Extraction")
+    assert ('--set "Parts=<liste>" --set "Part=<erster>"'
+            in _section(txt, "## Knowledge Extraction", "## Autopilot-Setup"))
+
+
+def test_implement_skips_teach_before_teil_abschluss():
+    assert "Teil-Abschluss" in _section(_read(DEV / "implement.md"), "## Nächster Schritt")
+
+
+def test_game_playtest_logs_per_part():
+    txt = _read(GAME / "playtest.md")
+    assert "--key <feature-kebab>-<part>" in _section(txt, "## Gate", "## Nächster Schritt")
+    assert "Teil-Abschluss" in _section(txt, "## Nächster Schritt")

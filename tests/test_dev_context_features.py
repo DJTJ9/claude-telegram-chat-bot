@@ -176,3 +176,40 @@ class TestProjekteFeatureFallback:
         data = json.loads(r.stdout)
         assert data[0]["active"] == "E-Mail Auth"
         assert data[0]["phase"] == "implement"
+
+class TestParts:
+    def test_parts_and_part_roundtrip(self, tmp_path):
+        hub = _make_hub(tmp_path)
+        r = _run(hub, "--command", "feature-set", "--slug", "proj",
+                 "--feature-key", "gross", "--name", "Großes Feature",
+                 "--set", "Parts=1a,1b,1c", "--set", "Part=1a")
+        assert r.returncode == 0, r.stderr
+        got = json.loads(_run(hub, "--command", "feature-get", "--slug", "proj",
+                              "--feature-key", "gross").stdout)
+        assert got["parts"] == "1a,1b,1c"
+        assert got["part"] == "1a"
+
+    def test_part_added_to_file_without_part_fields(self, tmp_path):
+        hub = _make_hub(tmp_path)
+        fdir = hub / "topics" / "proj" / "features"
+        fdir.mkdir(parents=True)
+        (fdir / "alt.md").write_text(
+            "# Alt\nPhase: finish\nPlan: p.md\nUpdated: 2026-12-01\n", encoding="utf-8")
+        r = _run(hub, "--command", "feature-set", "--slug", "proj", "--feature-key", "alt",
+                 "--set", "Part=1b", "--set", "Plan=", "--set", "Phase=plan")
+        assert r.returncode == 0, r.stderr
+        got = json.loads(_run(hub, "--command", "feature-get", "--slug", "proj",
+                              "--feature-key", "alt").stdout)
+        assert got["part"] == "1b"
+        assert got["parts"] == ""
+        assert got["plan"] == ""
+        assert got["phase"] == "plan"
+
+    def test_feature_without_parts_reads_empty(self, tmp_path):
+        hub = _make_hub(tmp_path)
+        _run(hub, "--command", "feature-set", "--slug", "proj",
+             "--feature-key", "klein", "--name", "Klein", "--set", "Phase=plan")
+        got = json.loads(_run(hub, "--command", "feature-get", "--slug", "proj",
+                              "--feature-key", "klein").stdout)
+        assert got["parts"] == ""
+        assert got["part"] == ""
