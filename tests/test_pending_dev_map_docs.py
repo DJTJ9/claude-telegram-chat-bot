@@ -89,11 +89,14 @@ def test_finish_guarantee_never_auto():
         assert not ('"/dev finish"' in line and "--auto" in line), line
 
 
-def test_discuss_refine_skips_autopilot():
+def test_discuss_refine_gets_autopilot():
     txt = _read(DEV / "discuss.md")
     setup = txt[txt.index("## Autopilot-Setup"):txt.index("## Commit + NocoDB Sync")]
-    assert "refine=true" in setup and "überspringen" in setup
-    assert "refine=true" in _read(DEV / "_continuation.md")
+    assert "überspringen" not in setup
+    assert "auch bei `refine=true`" in setup
+    nxt = txt[txt.index("## Nächster Schritt"):]
+    assert "**`Mode:` gesetzt (Autopilot" in nxt and "`refine=true` oder" not in nxt
+    assert "refine (discuss mit `refine=true`" not in _read(DEV / "_continuation.md")
 
 
 def test_plan_only_clears_autopilot_fields():
@@ -115,7 +118,10 @@ def test_game_discuss_sets_autopilot_defaults():
     txt = _read(GAME / "discuss.md")
     assert "--set Mode=subagent --set Schedule=jetzt --set Teach=no" in txt
     setup = txt[txt.index("## Autopilot-Setup"):txt.index("## Commit + NocoDB Sync")]
-    assert "refine=true" in setup and "überspringen" in setup
+    assert "überspringen" not in setup
+    assert "auch bei `refine=true`" in setup
+    nxt = txt[txt.index("## Nächster Schritt"):]
+    assert "**`Mode:` gesetzt (Autopilot" in nxt and "`refine=true` oder" not in nxt
 
 
 def test_game_plan_sets_implementation_mode_in_autopilot():
