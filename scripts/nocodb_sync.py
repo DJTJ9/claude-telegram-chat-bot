@@ -77,6 +77,7 @@ def find_row(table_id: str, name: str) -> dict | None:
 def _get_all_rows(table_id: str) -> list[dict]:
     r = requests.get(_table_url(table_id), headers=_headers(),
                      params={"limit": 1000})
+    r.raise_for_status()
     return r.json().get("list", [])
 
 
@@ -176,7 +177,7 @@ def _rows_named(table_id: str, name: str) -> list[dict]:
     """Alle Rows mit exakt diesem Namen. Filtert lokal statt per where-Klausel:
     Namen mit Klammern/Kommas (`(nicht erst am Flow-Ende)`) brechen die
     NocoDB-where-Syntax `(Name,eq,…)`."""
-    return [r for r in _get_all_rows(table_id) if (r.get("Name") or "") == name]
+    return [r for r in _get_all_rows(table_id) if (r.get("Name") or "").strip() == name.strip()]
 
 
 def delete_feature(table_id: str, name: str) -> int:

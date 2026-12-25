@@ -87,3 +87,20 @@ def test_cli_delete_requires_slug():
     r = _cli("--delete-feature", "Alt")
     assert r.returncode == 2
     assert "require --slug" in r.stderr
+
+
+@patch("scripts.nocodb_sync.requests.delete")
+@patch("scripts.nocodb_sync._get_all_rows",
+       return_value=[{"Id": 7, "Name": "Feature A ", "Status": "idea"}])
+def test_delete_ignores_surrounding_whitespace(mock_rows, mock_delete):
+    assert delete_feature("tbl", "Feature A") == 1
+    assert mock_delete.call_args[1]["json"] == [{"Id": 7}]
+
+
+@patch("scripts.nocodb_sync.requests.get")
+def test_get_all_rows_raises_on_http_error(mock_get):
+    from scripts.nocodb_sync import _get_all_rows
+    mock_get.return_value.raise_for_status.side_effect = RuntimeError("401")
+    mock_get.return_value.json.return_value = {"list": []}
+    with pytest.raises(RuntimeError):
+        _get_all_rows("tbl")
