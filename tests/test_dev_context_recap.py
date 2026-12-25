@@ -118,6 +118,16 @@ class TestRecapCollect:
         assert d["next"][0]["prio"] == "Hoch"
         assert d["next"][0]["key"] == "loop"
 
+    def test_timeline_sorted_by_date_with_appended_entries(self, tmp_path):
+        hub = _make_hub(tmp_path)
+        tl = hub / "topics" / "proj" / "TIMELINE.md"
+        tl.write_text(tl.read_text(encoding="utf-8")
+                      + "\n## 2026-12-21 — Nachtrag unten\nSpäter angehängt.\n",
+                      encoding="utf-8")
+        d = _recap(hub)
+        assert [t["date"] for t in d["timeline"]] == ["2026-12-21", "2026-12-18", "2026-12-10"]
+        assert d["activity"]["last_active"] == "2026-12-21"
+
     def test_bugs_counts_timeline_decisions(self, tmp_path):
         d = _recap(_make_hub(tmp_path))
         assert [b["name"] for b in d["bugs"]] == ["Bug: Notify fehlt"]
