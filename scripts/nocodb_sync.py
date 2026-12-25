@@ -172,6 +172,35 @@ def sync_dev_to_nocodb(slug: str, feature: str, status: str,
     print("OK")
 
 
+def _rows_named(table_id: str, name: str) -> list[dict]:
+    """Alle Rows mit exakt diesem Namen. Filtert lokal statt per where-Klausel:
+    Namen mit Klammern/Kommas (`(nicht erst am Flow-Ende)`) brechen die
+    NocoDB-where-Syntax `(Name,eq,…)`."""
+    return [r for r in _get_all_rows(table_id) if (r.get("Name") or "") == name]
+
+
+def delete_feature(table_id: str, name: str) -> int:
+    """Löscht ALLE Rows mit exakt diesem Namen (auch versteckte Doppel-Rows,
+    die _dedup_entries beim Sync zusammenfasst). Rückgabe: Anzahl gelöscht."""
+    rows = _rows_named(table_id, name)
+    if rows:
+        r = requests.delete(_table_url(table_id), headers=_headers(),
+                            json=[{"Id": row["Id"]} for row in rows])
+        r.raise_for_status()
+    return len(rows)
+
+
+def rename_feature(table_id: str, old: str, new: str) -> int:
+    """Benennt ALLE Rows mit Namen `old` in `new` um (Status, Notiz, nc_order
+    bleiben). Rückgabe: Anzahl umbenannt."""
+    rows = _rows_named(table_id, old)
+    if rows:
+        r = requests.patch(_table_url(table_id), headers=_headers(),
+                           json=[{"Id": row["Id"], "Name": new} for row in rows])
+        r.raise_for_status()
+    return len(rows)
+
+
 def parse_status_md(path: Path) -> dict:
     slug = path.parent.name
     text = path.read_text(encoding="utf-8")
@@ -426,13 +455,38 @@ def main() -> None:
                         help="Row nach dem Sync ganz an den Tabellenanfang setzen")
     parser.add_argument("--direction", choices=["dev-to-nocodb", "nocodb-to-dev", "nocodb-reorder"],
                         default="dev-to-nocodb")
+    parser.add_argument("--delete-feature", metavar="NAME",
+                        help="alle Rows mit exakt diesem Namen löschen (braucht --slug)")
+    parser.add_argument("--rename", metavar="ALT",
+                        help="Rows mit exakt diesem Namen umbenennen (braucht --slug + --to)")
+    parser.add_argument("--to", metavar="NEU", default="")
     args = parser.parse_args()
 
     if not NOCODB_API_URL:
         print("⚠️  NOCODB_API_URL not set — skipping", file=sys.stderr)
         sys.exit(0)
 
+    if (args.delete_feature or args.rename) and not args.slug:
+        parser.error("--delete-feature/--rename require --slug")
+    if args.rename and not args.to:
+        parser.error("--rename requires --to")
+
     with _sync_lock():
+        if args.delete_feature or args.rename:
+            table_id = load_nocodb_table_id(args.slug)
+            if not table_id:
+                print(f"⚠️  No nocodb_table_id for {args.slug} — skipping", file=sys.stderr)
+                return
+            if args.delete_feature:
+                n = delete_feature(table_id, args.delete_feature)
+                print(json.dumps({"feature": args.delete_feature, "deleted": n},
+                                 ensure_ascii=False))
+            else:
+                n = rename_feature(table_id, args.rename, args.to)
+                print(json.dumps({"feature": args.rename, "to": args.to, "renamed": n},
+                                 ensure_ascii=False))
+            return
+
         if args.all_projects:
             hub_dir = Path(os.environ.get("HUB_DIR", ""))
             sync_all_to_nocodb(hub_dir)
