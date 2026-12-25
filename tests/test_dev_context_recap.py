@@ -128,6 +128,23 @@ class TestRecapCollect:
         assert [t["date"] for t in d["timeline"]] == ["2026-12-21", "2026-12-18", "2026-12-10"]
         assert d["activity"]["last_active"] == "2026-12-21"
 
+    def test_git_date_only_from_project_scoped_commits(self, tmp_path):
+        hub = _make_hub(tmp_path)
+        tl = hub / "topics" / "proj" / "TIMELINE.md"
+
+        def commit(msg, date):
+            tl.write_text(tl.read_text(encoding="utf-8") + "\n", encoding="utf-8")
+            env = {**os.environ, "GIT_AUTHOR_DATE": f"{date}T12:00:00",
+                   "GIT_COMMITTER_DATE": f"{date}T12:00:00"}
+            for cmd in (["add", "-A"], ["commit", "-q", "-m", msg]):
+                subprocess.run(["git", "-C", str(hub), "-c", "user.name=t",
+                                "-c", "user.email=t@t", *cmd], check=True, env=env)
+
+        subprocess.run(["git", "init", "-q", str(hub)], check=True)
+        commit("feat(proj): echte Arbeit", "2026-12-20")
+        commit("chore(other): Sammel-Commit über alle Projekte", "2026-12-24")
+        assert _recap(hub)["activity"]["last_active"] == "2026-12-20"
+
     def test_bugs_counts_timeline_decisions(self, tmp_path):
         d = _recap(_make_hub(tmp_path))
         assert [b["name"] for b in d["bugs"]] == ["Bug: Notify fehlt"]
