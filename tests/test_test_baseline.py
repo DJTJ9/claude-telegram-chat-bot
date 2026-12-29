@@ -65,7 +65,8 @@ def test_diff_reports_only_new_failures_and_exits_1(world):
     assert run("capture", "--out", str(base)).returncode == 0
     r = run("diff", "--baseline", str(base))
     assert r.returncode == 0, r.stdout + r.stderr
-    assert json.loads(r.stdout) == {"new": [], "fixed": [], "baseline": 1, "current": 1}
+    assert json.loads(r.stdout) == {"new": [], "fixed": [], "baseline": 1, "current": 1,
+                                    "cached": True}
     (repo / "tests" / "test_y.py").write_text("def test_neu_rot():\n    assert False\n",
                                               encoding="utf-8")
     (repo / "tests" / "test_x.py").write_text("def test_ok():\n    assert True\n",
@@ -74,7 +75,63 @@ def test_diff_reports_only_new_failures_and_exits_1(world):
     assert r.returncode == 1
     assert json.loads(r.stdout) == {"new": ["tests/test_y.py::test_neu_rot"],
                                     "fixed": ["tests/test_x.py::test_alt_rot"],
-                                    "baseline": 1, "current": 1}
+                                    "baseline": 1, "current": 1, "cached": False}
+
+
+def _counting(world, tmp_path):
+    """test_cmd, das jeden echten Lauf in eine Datei zählt."""
+    repo, base, registry, run = world
+    counter = tmp_path / "runs"
+    registry(f"echo x >> {counter} && {PYTEST_CMD}")
+    (repo / ".gitignore").write_text("__pycache__/\n", encoding="utf-8")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "ignore")
+    return repo, base, registry, run, lambda: len(counter.read_text().split())
+
+
+def test_same_tree_runs_the_suite_once(world, tmp_path):
+    repo, base, _registry, run, runs = _counting(world, tmp_path)
+    r = run("capture", "--out", str(base))
+    assert r.returncode == 0, r.stderr
+    assert json.loads(r.stdout)["cached"] is False
+    # anderer Commit, gleicher Baum (Merge-Commit eines schon getesteten Stands)
+    _git(repo, "commit", "-q", "--allow-empty", "-m", "merge")
+    r = run("capture", "--out", str(base))
+    assert json.loads(r.stdout)["cached"] is True
+    assert json.loads(base.read_text(encoding="utf-8"))["failures"] == [
+        "tests/test_x.py::test_alt_rot"]
+    r = run("diff", "--baseline", str(base), "--path", str(repo))
+    assert r.returncode == 0 and json.loads(r.stdout)["cached"] is True
+    assert runs() == 1
+
+
+def test_new_tree_and_dirty_tree_run_again(world, tmp_path):
+    repo, base, _registry, run, runs = _counting(world, tmp_path)
+    assert run("capture", "--out", str(base)).returncode == 0
+    new = repo / "tests" / "test_y.py"
+    new.write_text("def test_neu_rot():\n    assert False\n", encoding="utf-8")
+    # schmutziger Stand: läuft, wird aber nicht gemerkt
+    for _ in range(2):
+        r = run("diff", "--baseline", str(base), "--path", str(repo))
+        assert r.returncode == 1 and json.loads(r.stdout)["cached"] is False
+    assert runs() == 3
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "neu")
+    assert json.loads(run("diff", "--baseline", str(base), "--path", str(repo)).stdout)[
+        "cached"] is False
+    r = run("diff", "--baseline", str(base), "--path", str(repo))
+    assert r.returncode == 1
+    assert json.loads(r.stdout)["new"] == ["tests/test_y.py::test_neu_rot"]
+    assert json.loads(r.stdout)["cached"] is True
+    assert runs() == 4
+
+
+def test_other_test_cmd_misses_the_cache(world, tmp_path):
+    _repo, base, registry, run, runs = _counting(world, tmp_path)
+    assert run("capture", "--out", str(base)).returncode == 0
+    registry(f"echo x >> {tmp_path / 'runs'} && {PYTEST_CMD} -x")
+    assert json.loads(run("capture", "--out", str(base)).stdout)["cached"] is False
+    assert runs() == 2
 
 
 def test_collection_error_counts_as_failure_name(world):

@@ -12,9 +12,16 @@
 (z. B. "python3 -m pytest tests" oder "cd app && flutter test"). Unterstützt:
 pytest und flutter. Leer/andere Art → {"skipped": ...}, Exit 0. Ein Lauf, der
 nichts beurteilt hat (Runner kaputt), ist ein Fehler, kein "0 Failures".
+
+Ergebnisse werden je Tree-Hash + `test_cmd` unter `$WORK_DIR/.local/suite-cache/<slug>.json`
+gemerkt: derselbe Baum läuft nur einmal (Merge-Stand = Baseline des nächsten Teils,
+wortgleich angewendete Patches = Probe-Stand des Plans). Ein Stand mit uncommitteten
+Änderungen läuft immer und wird nicht gemerkt. Neu erzwingen: die Cache-Datei löschen.
 """
 import argparse
+import hashlib
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -93,6 +100,44 @@ def commands(slug):
     return cmds, ""
 
 
+def tree_of(path, ref="HEAD"):
+    return git(path, "rev-parse", ref + "^{tree}").stdout.strip()
+
+
+def clean_tree(path):
+    """Tree-Hash von HEAD, oder "" wenn uncommittete Änderungen den Stand verfälschen."""
+    return "" if git(path, "status", "--porcelain").stdout.strip() else tree_of(path)
+
+
+def cached_run(slug, cmds, cwd, tree):
+    """(rote Testnamen, cached) — `tree` leer: immer laufen, nichts merken."""
+    if not tree:
+        return run_tests(cmds, cwd), False
+    root = Path(os.environ.get("WORK_DIR") or Path(__file__).resolve().parent.parent)
+    path = root / ".local" / "suite-cache" / f"{slug}.json"
+    key = hashlib.sha256(json.dumps([tree, cmds]).encode()).hexdigest()
+    cache = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    if key in cache:
+        return set(cache[key]), True
+    failures = run_tests(cmds, cwd)
+    cache[key] = sorted(failures)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(cache, ensure_ascii=False), encoding="utf-8")
+    return failures, False
+
+
+def _in_worktree(slug, cmds, repo, sha):
+    tmp = Path(tempfile.mkdtemp(prefix="baseline-"))
+    wt = tmp / "wt"
+    git(repo, "worktree", "add", "-q", "--detach", str(wt), sha)
+    try:
+        link_env(repo, wt)
+        return cached_run(slug, cmds, wt, tree_of(repo, sha))
+    finally:
+        git(repo, "worktree", "remove", "--force", str(wt), check=False)
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 def capture(slug, out_path, base):
     cmds, skip = commands(slug)
     if skip:
@@ -102,19 +147,13 @@ def capture(slug, out_path, base):
     if not repo:
         die(f"kein Repo-Pfad für {slug}")
     sha = git(repo, "rev-parse", base or main_branch(repo)).stdout.strip()
-    tmp = Path(tempfile.mkdtemp(prefix="baseline-"))
-    wt = tmp / "wt"
-    git(repo, "worktree", "add", "-q", "--detach", str(wt), sha)
-    try:
-        link_env(repo, wt)
-        failures = sorted(run_tests(cmds, wt))
-    finally:
-        git(repo, "worktree", "remove", "--force", str(wt), check=False)
-        shutil.rmtree(tmp, ignore_errors=True)
+    failures, cached = _in_worktree(slug, cmds, repo, sha)
+    failures = sorted(failures)
     Path(out_path).write_text(json.dumps(
         {"slug": slug, "base": sha, "cmds": cmds, "failures": failures},
         ensure_ascii=False, indent=2), encoding="utf-8")
-    print(json.dumps({"base": sha, "failures": len(failures), "out": str(out_path)}))
+    print(json.dumps({"base": sha, "failures": len(failures), "out": str(out_path),
+                      "cached": cached}))
 
 
 def diff(slug, baseline_path, path):
@@ -125,10 +164,11 @@ def diff(slug, baseline_path, path):
     if not Path(baseline_path).exists():
         die(f"Baseline {baseline_path} fehlt — erst `capture` laufen lassen")
     base = set(json.loads(Path(baseline_path).read_text(encoding="utf-8"))["failures"])
-    current = run_tests(cmds, path or resolve(slug)[0])
+    path = path or resolve(slug)[0]
+    current, cached = cached_run(slug, cmds, path, clean_tree(path))
     new = sorted(current - base)
     print(json.dumps({"new": new, "fixed": sorted(base - current),
-                      "baseline": len(base), "current": len(current)},
+                      "baseline": len(base), "current": len(current), "cached": cached},
                      ensure_ascii=False, indent=2))
     sys.exit(1 if new else 0)
 
