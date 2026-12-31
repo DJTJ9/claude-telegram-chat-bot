@@ -87,3 +87,75 @@ def test_finish_continues_chain_in_autopilot(phases, cmd):
 ])
 def test_phase_setup_clears_blocked(phases, cmd, doc, head, end):
     assert CLEAR_BLOCKED in _section(_read(phases / doc), head, end)
+
+
+# --- Frage-Logik nach Komplexität ---
+
+@pytest.mark.parametrize("phases,cmd", BOTH, ids=IDS)
+def test_discuss_asks_only_open_points(phases, cmd):
+    txt = _read(phases / "discuss.md")
+    sec = _section(txt, "## Clarifying Questions", "## Eigene Ideen")
+    for marker in ("**Erst lesen, dann fragen.**", "**Einstufung ansagen.**",
+                   "**Nur Offenes fragen.**", "**Runden bis leer.**",
+                   "simpel / mittel / komplex", "Fragetext"):
+        assert marker in sec, marker
+    assert "Mandatory:" not in txt
+    assert "Für wen genau? Welcher Nutzertyp?" not in txt
+    assert "EIN `AskUserQuestion`-Call" in sec
+
+
+@pytest.mark.parametrize("phases,cmd", BOTH, ids=IDS)
+def test_discuss_section_order(phases, cmd):
+    heads = [line for line in _read(phases / "discuss.md").splitlines() if line.startswith("## ")]
+    order = ["## Clarifying Questions", "## Eigene Ideen", "## Abschluss-Check", "## UI-Check",
+             "## Approaches", "## Design Presentation", "## Spec Writing"]
+    assert [h for h in heads if h in order] == order
+
+
+@pytest.mark.parametrize("phases,cmd", BOTH, ids=IDS)
+def test_discuss_ideas_and_final_check(phases, cmd):
+    txt = _read(phases / "discuss.md")
+    ideas = _section(txt, "## Eigene Ideen", "## Abschluss-Check")
+    assert "multiSelect: true" in ideas
+    assert "Weitere Ideen zeigen" in ideas
+    assert "höchstens 4 Optionen" in ideas
+    assert "keine Füllideen" in ideas
+    check = _section(txt, "## Abschluss-Check", "## UI-Check")
+    assert "Diese Annahmen treffe ich selbst" in check
+    assert "Schritt 4" in check
+    spec = _section(txt, "## Spec Writing", "## Knowledge Extraction")
+    assert "- **Übernommene / verworfene Ideen**" in spec
+    assert "- **Annahmen**" in spec
+
+
+@pytest.mark.parametrize("phases,cmd", BOTH, ids=IDS)
+def test_discuss_design_approval_by_tier(phases, cmd):
+    txt = _read(phases / "discuss.md")
+    assert "EINER Freigabe" in _section(txt, "## Approaches", "## Design Presentation")
+    design = _section(txt, "## Design Presentation", "## Spec Writing")
+    assert "gebündelt" in design
+    assert "one per message" not in design
+
+
+@pytest.mark.parametrize("phases,cmd", BOTH, ids=IDS)
+def test_refine_uses_checklist_not_fixed_questions(phases, cmd):
+    txt = _read(phases / "discuss.md")
+    bug = _section(txt, "Bug Clarifying Questions (replace", "If `refine=false`")
+    for item in ("Ist/Soll", "Scope-Grenze", "Fix-Erkennung", "**Eigene Ideen**",
+                 "**Abschluss-Check**"):
+        assert item in bug, item
+    assert "Wie erkennst du, dass der Bug gefixt ist?" not in txt
+
+
+def test_game_wip_order_knows_new_sections():
+    txt = _read(GAME / "discuss.md")
+    assert txt.count("Clarifying Questions → Eigene Ideen → Abschluss-Check →") == 2
+    assert "Clarifying Questions → UI-Check" not in txt
+
+
+def test_vision_asks_only_open_points():
+    sec = _section(_read(DEV / "vision.md"), "## Clarifying Questions", "## Timing Decision")
+    assert "0–3 Fragen" in sec
+    assert "nur Offenes" in sec
+    assert "Keine Ideen-Frage" in sec
+    assert "Ask 2–3 focused questions" not in sec
