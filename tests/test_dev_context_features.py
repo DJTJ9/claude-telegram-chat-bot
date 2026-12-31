@@ -213,3 +213,173 @@ class TestParts:
                               "--feature-key", "klein").stdout)
         assert got["parts"] == ""
         assert got["part"] == ""
+
+
+def _block(hub, key, order, phase="plan", depends="", blocked="",
+           chain="2026-12-31-a", done=False, mode="subagent"):
+    r = _run(hub, "--command", "feature-set", "--slug", "proj",
+             "--feature-key", key, "--name", f"Block {key}",
+             "--set", f"Phase={phase}", "--set", f"Chain={chain}",
+             "--set", f"Order={order}", "--set", f"DependsOn={depends}",
+             "--set", f"Blocked={blocked}", "--set", f"Mode={mode}",
+             "--set", f"Spec=topics/proj/specs/{key}-design.md")
+    assert r.returncode == 0, r.stderr
+    if done:
+        fdir = hub / "topics" / "proj" / "features"
+        (fdir / "done").mkdir(exist_ok=True)
+        (fdir / f"{key}.md").rename(fdir / "done" / f"{key}.md")
+
+
+def _chain_next(hub, *args):
+    r = _run(hub, "--command", "chain-next", "--slug", "proj", *args)
+    assert r.returncode == 0, r.stderr
+    return json.loads(r.stdout)
+
+
+class TestChainFields:
+    def test_chain_fields_roundtrip(self, tmp_path):
+        hub = _make_hub(tmp_path)
+        _block(hub, "b", 2, depends="a", blocked="Tests rot")
+        got = json.loads(_run(hub, "--command", "feature-get", "--slug", "proj",
+                              "--feature-key", "b").stdout)
+        assert got["chain"] == "2026-12-31-a"
+        assert got["order"] == "2"
+        assert got["dependson"] == "a"
+        assert got["blocked"] == "Tests rot"
+
+    def test_blocked_can_be_cleared(self, tmp_path):
+        hub = _make_hub(tmp_path)
+        _block(hub, "a", 1, blocked="Tests rot")
+        r = _run(hub, "--command", "feature-set", "--slug", "proj",
+                 "--feature-key", "a", "--set", "Blocked=")
+        assert r.returncode == 0, r.stderr
+        got = json.loads(_run(hub, "--command", "feature-get", "--slug", "proj",
+                              "--feature-key", "a").stdout)
+        assert got["blocked"] == ""
+        assert got["chain"] == "2026-12-31-a"
+
+    def test_feature_without_chain_reads_empty(self, tmp_path):
+        hub = _make_hub(tmp_path)
+        _run(hub, "--command", "feature-set", "--slug", "proj",
+             "--feature-key", "solo", "--name", "Solo", "--set", "Phase=plan")
+        got = json.loads(_run(hub, "--command", "feature-get", "--slug", "proj",
+                              "--feature-key", "solo").stdout)
+        assert (got["chain"], got["order"], got["dependson"], got["blocked"]) == ("", "", "", "")
+
+
+class TestChainNext:
+    def test_picks_smallest_order(self, tmp_path):
+        hub = _make_hub(tmp_path)
+        # Gewinner zuerst anlegen: _load_features liefert mtime-absteigend,
+        # ohne Sortierung nach Order käme "c" heraus.
+        _block(hub, "a", 1, done=True)
+        _block(hub, "b", 2)
+        _block(hub, "c", 3)
+        got = _chain_next(hub, "--chain", "2026-12-31-a")
+        assert got["next"] == {"key": "b", "name": "Block b", "order": "2",
+                               "spec": "topics/proj/specs/b-design.md"}
+        assert (got["done"], got["blocked"], got["waiting"]) == (1, 0, 1)
+
+    def test_order_is_numeric_not_lexical(self, tmp_path):
+        hub = _make_hub(tmp_path)
+        _block(hub, "zwei", 2)
+        _block(hub, "zehn", 10)
+        assert _chain_next(hub, "--chain", "2026-12-31-a")["next"]["key"] == "zwei"
+
+    def test_open_dependency_is_skipped(self, tmp_path):
+        hub = _make_hub(tmp_path)
+        _block(hub, "a", 1, phase="implement")
+        _block(hub, "b", 2, depends="a")
+        _block(hub, "c", 3)
+        got = _chain_next(hub, "--chain", "2026-12-31-a")
+        assert got["next"]["key"] == "c"
+        assert got["waiting"] == 2
+
+    def test_archived_dependency_unlocks(self, tmp_path):
+        hub = _make_hub(tmp_path)
+        _block(hub, "a", 1, done=True)
+        _block(hub, "b", 2, depends="a")
+        assert _chain_next(hub, "--chain", "2026-12-31-a")["next"]["key"] == "b"
+
+    def test_all_dependencies_must_be_archived(self, tmp_path):
+        hub = _make_hub(tmp_path)
+        _block(hub, "a", 1, done=True)
+        _block(hub, "b", 2, phase="implement")
+        _block(hub, "c", 3, depends="a,b")
+        got = _chain_next(hub, "--chain", "2026-12-31-a")
+        assert got["next"] == {}
+        assert (got["done"], got["blocked"], got["waiting"]) == (1, 0, 2)
+
+    def test_blocked_block_and_its_dependents_do_not_run(self, tmp_path):
+        hub = _make_hub(tmp_path)
+        _block(hub, "a", 1, blocked="Tests rot nach Fix-Loop")
+        _block(hub, "b", 2, depends="a")
+        _block(hub, "c", 3)
+        got = _chain_next(hub, "--feature-key", "a")
+        assert got["next"]["key"] == "c"
+        assert (got["done"], got["blocked"], got["waiting"]) == (0, 1, 1)
+
+    def test_no_runnable_block_returns_empty_next(self, tmp_path):
+        hub = _make_hub(tmp_path)
+        _block(hub, "a", 1, blocked="Spec fehlt")
+        _block(hub, "b", 2, depends="a")
+        got = _chain_next(hub, "--feature-key", "a")
+        assert got["next"] == {}
+        assert (got["done"], got["blocked"], got["waiting"]) == (0, 1, 1)
+
+    def test_dependson_tolerates_spaces(self, tmp_path):
+        hub = _make_hub(tmp_path)
+        _block(hub, "a", 1, done=True)
+        _block(hub, "b", 2, done=True)
+        _block(hub, "c", 3, depends="a, b")
+        assert _chain_next(hub, "--chain", "2026-12-31-a")["next"]["key"] == "c"
+
+    def test_block_without_mode_is_not_picked(self, tmp_path):
+        hub = _make_hub(tmp_path)
+        _block(hub, "a", 1, mode="")
+        got = _chain_next(hub, "--chain", "2026-12-31-a")
+        assert got["next"] == {}
+        assert got["waiting"] == 1
+
+    def test_phase_other_than_plan_is_not_picked(self, tmp_path):
+        hub = _make_hub(tmp_path)
+        _block(hub, "a", 1, phase="discuss")
+        assert _chain_next(hub, "--chain", "2026-12-31-a")["next"] == {}
+
+    def test_caller_already_archived_resolves_chain_by_key(self, tmp_path):
+        hub = _make_hub(tmp_path)
+        _block(hub, "a", 1, done=True)
+        _block(hub, "b", 2)
+        got = _chain_next(hub, "--feature-key", "a")
+        assert got["chain"] == "2026-12-31-a"
+        assert got["next"]["key"] == "b"
+        assert got["done"] == 1
+
+    def test_finished_chain_reports_counters(self, tmp_path):
+        hub = _make_hub(tmp_path)
+        _block(hub, "a", 1, done=True)
+        _block(hub, "b", 2, done=True)
+        got = _chain_next(hub, "--chain", "2026-12-31-a")
+        assert got["next"] == {}
+        assert (got["done"], got["blocked"], got["waiting"]) == (2, 0, 0)
+
+    def test_other_chain_is_ignored(self, tmp_path):
+        hub = _make_hub(tmp_path)
+        _block(hub, "x", 1, chain="2026-12-30-a")
+        _block(hub, "b", 2)
+        got = _chain_next(hub, "--chain", "2026-12-31-a")
+        assert got["next"]["key"] == "b"
+        assert got["waiting"] == 0
+
+    def test_feature_without_chain_returns_empty(self, tmp_path):
+        hub = _make_hub(tmp_path)
+        _run(hub, "--command", "feature-set", "--slug", "proj",
+             "--feature-key", "solo", "--name", "Solo", "--set", "Phase=plan")
+        got = _chain_next(hub, "--feature-key", "solo")
+        assert got == {"chain": "", "next": {}, "done": 0, "blocked": 0, "waiting": 0}
+
+    def test_requires_chain_or_feature_key(self, tmp_path):
+        hub = _make_hub(tmp_path)
+        r = _run(hub, "--command", "chain-next", "--slug", "proj")
+        assert r.returncode == 1
+        assert "--chain" in r.stderr
