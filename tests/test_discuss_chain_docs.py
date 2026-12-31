@@ -159,3 +159,36 @@ def test_vision_asks_only_open_points():
     assert "nur Offenes" in sec
     assert "Keine Ideen-Frage" in sec
     assert "Ask 2–3 focused questions" not in sec
+
+
+# --- Multi-Feature: Blöcke ---
+
+@pytest.mark.parametrize("phases,cmd", BOTH, ids=IDS)
+def test_discuss_cuts_blocks_instead_of_merging(phases, cmd):
+    txt = _read(phases / "discuss.md")
+    assert "combine as active feature name" not in txt
+    heads = [line for line in txt.splitlines() if line.startswith("## ")]
+    assert heads.index("## Multi-Feature: Blöcke") < heads.index("## Clarifying Questions")
+    sec = _section(txt, "## Multi-Feature: Blöcke", "## Clarifying Questions")
+    for marker in ("**Block-Schnitt.**", "**Strikt nacheinander.**", "**Ketten-Felder.**",
+                   "**Hintergrund-Spec.**", "**Abschluss-Übersicht.**",
+                   'subagent_type: "fork"', "im Vordergrund", "pfadgenau", "ohne Lock",
+                   "topics/<SLUG>/specs/<spec-datei>.md topics/<SLUG>/features/<kebab>.md",
+                   "So startet die Kette, passt?", "auch unter `features/done/`"):
+        assert marker in sec, marker
+    setup = _section(txt, "## Setup", "## Multi-Feature: Blöcke")
+    assert "Bei Mehrfachauswahl zuerst der Block-Schnitt" in setup
+    assert any('--set "Chain=<ketten-id>"' in line and '--set "Order=<n>"' in line
+               and '--set "DependsOn=' in line for line in _logical_lines(sec))
+
+
+@pytest.mark.parametrize("phases,cmd", BOTH, ids=IDS)
+def test_discuss_chain_handoff_only_for_first_block(phases, cmd):
+    txt = _read(phases / "discuss.md")
+    nxt = _section(txt, "## Nächster Schritt")
+    assert "**Mehrere Blöcke (Kette):**" in nxt
+    assert "nur für Block 1" in nxt
+    assert "läuft die Kette nicht automatisch weiter" in nxt
+    assert nxt.index("**Mehrere Blöcke (Kette):**") < nxt.index("**`Mode:` gesetzt (Autopilot")
+    know = _section(txt, "## Knowledge Extraction", "## Autopilot-Setup")
+    assert "EINMAL" in know
